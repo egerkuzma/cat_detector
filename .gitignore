@@ -23,4 +23,5 @@ labelmap.txt
 cam/
 *.jpg
 *.png
+!docs/*.jpg
 !docs/*.png

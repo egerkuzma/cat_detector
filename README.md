@@ -10,6 +10,13 @@ A small loop runs on a Raspberry Pi: every second it grabs a JPEG from an IP cam
 
 This is a hobby project for one specific kitchen camera, not a generic surveillance tool.
 
+## Gallery
+
+| Setup at night | Notifications | Hardware |
+| --- | --- | --- |
+| ![Setup with LEDs on](docs/setup.jpg) | ![Telegram notifications from the @Doors_Msg bot](docs/telegram.jpg) | ![D-Link DCS-910 and Raspberry Pi](docs/cat_assembly.jpg) |
+| Bowls under the radiator. White LEDs (right) kick in when it's dark or when a cat is sighted at night. | The `@Doors_Msg` bot pings with a photo every time Шкода walks up to the bowl. | D-Link DCS-910 IP camera + Raspberry Pi running `cat_detector.py`. |
+
 ## Hardware
 
 | Part | Notes | Approx. cost |
