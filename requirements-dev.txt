@@ -1,0 +1,5 @@
+# Enough to run the test suite off-Pi. The camera/model/GPIO dependencies from
+# requirements.txt are stubbed in tests/conftest.py, since tflite-runtime has
+# no wheel outside ARM.
+numpy>=1.21
+pytest>=7.0

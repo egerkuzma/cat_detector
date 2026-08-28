@@ -161,7 +161,9 @@ def main() -> int:
 
             brightness = mean_brightness(frame)
             found = detect_cat(interpreter, frame)
-            now = time.time()
+            # monotonic, not time(): the Pi has no RTC and NTP can step the
+            # wall clock backwards, which freezes every timer below.
+            now = time.monotonic()
 
             if not light_on and ((found and is_night()) or brightness < BRIGHTNESS_THRESHOLD):
                 set_leds(pwms, PWM_DUTY_CYCLE)
