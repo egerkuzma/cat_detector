@@ -9,49 +9,9 @@ polling, keeps finding the cat, and silently sends nothing.
 """
 from __future__ import annotations
 
-import numpy as np
 import pytest
 
-FRAME = np.zeros((4, 4, 3), dtype=np.uint8)
-
-
-class _StopLoop(Exception):
-    """Breaks out of main()'s `while True` once the timeline is done."""
-
-
-class FakeTime:
-    """Stand-in for the `time` module with a wall clock we can step."""
-
-    def __init__(self, *, polls: int, jump_after: int, jump_by: float):
-        self.wall = 1_700_000_000.0
-        self.mono = 5_000.0
-        self.polls = 0
-        self._max_polls = polls
-        self._jump_after = jump_after
-        self._jump_by = jump_by
-
-    def time(self) -> float:
-        return self.wall
-
-    def monotonic(self) -> float:
-        return self.mono
-
-    def sleep(self, seconds: float) -> None:
-        self.wall += seconds
-        self.mono += seconds
-        self.polls += 1
-        if self.polls == self._jump_after:
-            self.wall += self._jump_by  # NTP steps the clock
-        if self.polls >= self._max_polls:
-            raise _StopLoop
-
-
-class FakeInterpreter:
-    def __init__(self, model_path):
-        pass
-
-    def allocate_tensors(self):
-        pass
+from fakes import FRAME, FakeInterpreter, FakeTime, NoSignals, StopLoop
 
 
 def test_cooldown_survives_ntp_stepping_the_clock_backwards(
@@ -66,11 +26,10 @@ def test_cooldown_survives_ntp_stepping_the_clock_backwards(
     clock = FakeTime(polls=8, jump_after=1, jump_by=-7200.0)
 
     monkeypatch.setattr(cd, "time", clock)
-    monkeypatch.setattr(cd, "signal", _NoSignals())
+    monkeypatch.setattr(cd, "signal", NoSignals())
     monkeypatch.setattr(cd.tflite, "Interpreter", FakeInterpreter)
     monkeypatch.setattr(cd, "capture_frame", lambda: FRAME)
     monkeypatch.setattr(cd, "detect_cat", lambda interpreter, frame: True)
-    monkeypatch.setattr(cd, "mean_brightness", lambda frame: 200.0)
     monkeypatch.setattr(
         cd, "send_telegram_photo", lambda path, caption="": sent.append(path)
     )
@@ -79,7 +38,7 @@ def test_cooldown_survives_ntp_stepping_the_clock_backwards(
     monkeypatch.setattr(cd, "NOTIFICATION_INTERVAL", 30)
     monkeypatch.setattr(cd, "POLL_INTERVAL_S", 10)
 
-    with pytest.raises(_StopLoop):
+    with pytest.raises(StopLoop):
         cd.main()
 
     # The cat is in every frame and 70 seconds of polling happen after the
@@ -88,11 +47,3 @@ def test_cooldown_survives_ntp_stepping_the_clock_backwards(
         f"only {len(sent)} photo(s) sent: the cooldown froze when the clock "
         f"stepped backwards"
     )
-
-
-class _NoSignals:
-    SIGINT = 2
-    SIGTERM = 15
-
-    def signal(self, *_args):
-        return None

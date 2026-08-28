@@ -1,7 +1,7 @@
 """Cat detector for Raspberry Pi.
 
-Polls an IP camera, runs a TFLite COCO model, turns on LEDs when it's dark
-or when a cat shows up at night, and posts the photo to Telegram.
+Polls an IP camera, runs a TFLite COCO model, keeps the LEDs on through the
+night so the model has something to look at, and posts the photo to Telegram.
 """
 from __future__ import annotations
 
@@ -42,9 +42,6 @@ LABELS_PATH = Path(os.environ.get("LABELS_PATH", "/home/pi/coco_labels.txt"))
 
 LED_PINS = [int(p) for p in os.environ.get("LED_PINS", "18,23,24").split(",")]
 PWM_DUTY_CYCLE = int(os.environ.get("PWM_DUTY_CYCLE", "50"))
-LIGHT_ON_DURATION = int(os.environ.get("LIGHT_ON_DURATION", "60"))
-LIGHT_ON_CAT_HERE = int(os.environ.get("LIGHT_ON_CAT_HERE", "60"))
-BRIGHTNESS_THRESHOLD = int(os.environ.get("BRIGHTNESS_THRESHOLD", "30"))
 NOTIFICATION_INTERVAL = int(os.environ.get("NOTIFICATION_INTERVAL", "30"))
 NIGHT_START_HOUR = int(os.environ.get("NIGHT_START_HOUR", "22"))
 NIGHT_END_HOUR = int(os.environ.get("NIGHT_END_HOUR", "6"))
@@ -103,10 +100,6 @@ def detect_cat(interpreter, frame: np.ndarray) -> bool:
     )
 
 
-def mean_brightness(frame: np.ndarray) -> float:
-    return float(np.mean(cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)))
-
-
 def is_night() -> bool:
     h = datetime.now().hour
     return h >= NIGHT_START_HOUR or h < NIGHT_END_HOUR
@@ -138,7 +131,6 @@ def main() -> int:
     pwms = setup_gpio()
 
     light_on = False
-    light_on_time = 0.0
     last_sent_time = 0.0
 
     def shutdown(*_):
@@ -159,22 +151,19 @@ def main() -> int:
                 time.sleep(POLL_INTERVAL_S)
                 continue
 
-            brightness = mean_brightness(frame)
             found = detect_cat(interpreter, frame)
             # monotonic, not time(): the Pi has no RTC and NTP can step the
             # wall clock backwards, which freezes every timer below.
             now = time.monotonic()
 
-            if not light_on and ((found and is_night()) or brightness < BRIGHTNESS_THRESHOLD):
-                set_leds(pwms, PWM_DUTY_CYCLE)
-                light_on, light_on_time = True, now
-                log.info("LEDs on (cat=%s, brightness=%.1f)", found, brightness)
-
-            if light_on:
-                window = LIGHT_ON_CAT_HERE if (found and is_night()) else LIGHT_ON_DURATION
-                if now - light_on_time > window:
-                    set_leds(pwms, 0)
-                    light_on = False
+            # The LEDs light the very frame the brightness was measured from,
+            # so that reading can't decide whether they should be on. The clock
+            # is the only input to this loop the lamps don't feed back into.
+            night = is_night()
+            if night != light_on:
+                set_leds(pwms, PWM_DUTY_CYCLE if night else 0)
+                light_on = night
+                log.info("LEDs %s", "on" if night else "off")
 
             if found and now - last_sent_time > NOTIFICATION_INTERVAL:
                 ts = datetime.now().strftime("%Y-%m-%d_%H-%M-%S")

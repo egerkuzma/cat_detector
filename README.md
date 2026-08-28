@@ -54,11 +54,8 @@ All settings live in environment variables (or a local `.env` file). See [.env.e
 | `TELEGRAM_CHAT_ID` | _required_ | Chat ID for notifications |
 | `LED_PINS` | `18,23,24` | BCM pin numbers |
 | `PWM_DUTY_CYCLE` | `50` | Percent power for LEDs |
-| `BRIGHTNESS_THRESHOLD` | `30` | Mean grayscale below which "dark" |
-| `NIGHT_START_HOUR` / `NIGHT_END_HOUR` | `22` / `6` | "Night" window in local hours |
+| `NIGHT_START_HOUR` / `NIGHT_END_HOUR` | `22` / `6` | Hours the LEDs stay lit |
 | `NOTIFICATION_INTERVAL` | `30` | Min seconds between Telegram posts |
-| `LIGHT_ON_DURATION` | `60` | Seconds LEDs stay on if just dark |
-| `LIGHT_ON_CAT_HERE` | `60` | Seconds LEDs stay on for cat at night |
 
 ## How it works
 
@@ -79,7 +76,7 @@ The model is the standard quantised COCO SSD MobileNet v1 from Google's TFLite s
 
 - Polls once per second over HTTP. Wasteful if your camera supports MJPEG or RTSP.
 - COCO MobileNet is small and quantised. Expect false positives on other small mammals and missed cats in poor lighting.
-- Lighting logic is local-time-based, not solar — adjust `NIGHT_START_HOUR` for your latitude/season.
+- Lighting is local-time-based, not solar — adjust `NIGHT_START_HOUR` for your latitude/season. The LEDs burn for the whole window; measuring darkness instead is not an option, since they light their own frame.
 - No persistence: a restart resets the cooldown timer.
 - Originally written for a single specific IP camera that exposes `/IMAGE.JPG?cidx=...` over plain HTTP. URLs vary by vendor.
 
