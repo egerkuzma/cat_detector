@@ -146,6 +146,17 @@ def main() -> int:
     log.info("waiting for cat")
     try:
         while True:
+            # The LEDs light the very frame their brightness would be measured
+            # from, so that reading can't decide whether they should be on. The
+            # clock is the only input here the lamps don't feed back into — and
+            # the only one that still works when the camera is gone, which is
+            # why this sits above the `continue` below.
+            night = is_night()
+            if night != light_on:
+                set_leds(pwms, PWM_DUTY_CYCLE if night else 0)
+                light_on = night
+                log.info("LEDs %s", "on" if night else "off")
+
             frame = capture_frame()
             if frame is None:
                 time.sleep(POLL_INTERVAL_S)
@@ -153,17 +164,8 @@ def main() -> int:
 
             found = detect_cat(interpreter, frame)
             # monotonic, not time(): the Pi has no RTC and NTP can step the
-            # wall clock backwards, which freezes every timer below.
+            # wall clock backwards, which freezes the cooldown below.
             now = time.monotonic()
-
-            # The LEDs light the very frame the brightness was measured from,
-            # so that reading can't decide whether they should be on. The clock
-            # is the only input to this loop the lamps don't feed back into.
-            night = is_night()
-            if night != light_on:
-                set_leds(pwms, PWM_DUTY_CYCLE if night else 0)
-                light_on = night
-                log.info("LEDs %s", "on" if night else "off")
 
             if found and now - last_sent_time > NOTIFICATION_INTERVAL:
                 ts = datetime.now().strftime("%Y-%m-%d_%H-%M-%S")

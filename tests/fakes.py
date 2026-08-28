@@ -65,3 +65,16 @@ def fixed_datetime(moment):
             return moment
 
     return _Fixed
+
+
+class SunriseDatetime:
+    """`datetime` stub that steps from `night` to `morning` on a given poll."""
+
+    def __init__(self, clock: FakeTime, *, at_poll: int, night, morning):
+        self._clock = clock
+        self._at_poll = at_poll
+        self._night = night
+        self._morning = morning
+
+    def now(self, tz=None):
+        return self._morning if self._clock.polls >= self._at_poll else self._night
