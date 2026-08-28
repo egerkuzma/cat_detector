@@ -16,8 +16,12 @@ from pathlib import Path
 import cv2
 import numpy as np
 import requests
-import tflite_runtime.interpreter as tflite
 from dotenv import load_dotenv
+
+try:
+    from tflite_runtime.interpreter import Interpreter
+except ImportError:  # tflite-runtime has no wheels for Python 3.12+
+    from ai_edge_litert.interpreter import Interpreter
 
 try:
     import RPi.GPIO as GPIO
@@ -29,12 +33,14 @@ logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(mess
 log = logging.getLogger("cat_detector")
 
 # --- Config -----------------------------------------------------------------
-CAMERA_URL = os.environ["CAMERA_URL"]
+REQUIRED = ("CAMERA_URL", "TELEGRAM_BOT_TOKEN", "TELEGRAM_CHAT_ID")
+
+CAMERA_URL = os.environ.get("CAMERA_URL", "")
 CAMERA_USER = os.environ.get("CAMERA_USER")
 CAMERA_PASSWORD = os.environ.get("CAMERA_PASSWORD")
 
-TELEGRAM_BOT_TOKEN = os.environ["TELEGRAM_BOT_TOKEN"]
-TELEGRAM_CHAT_ID = os.environ["TELEGRAM_CHAT_ID"]
+TELEGRAM_BOT_TOKEN = os.environ.get("TELEGRAM_BOT_TOKEN", "")
+TELEGRAM_CHAT_ID = os.environ.get("TELEGRAM_CHAT_ID", "")
 
 SAVE_DIR = Path(os.environ.get("SAVE_DIR", "/home/pi/cam"))
 MODEL_PATH = Path(os.environ.get("MODEL_PATH", "/home/pi/detect.tflite"))
@@ -48,7 +54,6 @@ BRIGHTNESS_THRESHOLD = int(os.environ.get("BRIGHTNESS_THRESHOLD", "30"))
 NOTIFICATION_INTERVAL = int(os.environ.get("NOTIFICATION_INTERVAL", "30"))
 NIGHT_START_HOUR = int(os.environ.get("NIGHT_START_HOUR", "22"))
 NIGHT_END_HOUR = int(os.environ.get("NIGHT_END_HOUR", "6"))
-CAT_CLASS_ID = int(os.environ.get("CAT_CLASS_ID", "17"))  # COCO 'cat'
 DETECTION_THRESHOLD = float(os.environ.get("DETECTION_THRESHOLD", "0.5"))
 POLL_INTERVAL_S = float(os.environ.get("POLL_INTERVAL_S", "1"))
 HTTP_TIMEOUT_S = float(os.environ.get("HTTP_TIMEOUT_S", "5"))
@@ -74,6 +79,31 @@ def set_leds(pwms, duty: int):
         pwm.ChangeDutyCycle(duty)
 
 
+# --- Labels -----------------------------------------------------------------
+def load_labels(path: Path) -> list[str]:
+    """Read a labelmap, one label per line, keeping line numbers as indices."""
+    lines = path.read_text().split("\n")
+    if lines and lines[-1] == "":
+        lines.pop()
+    return [line.strip() for line in lines]
+
+
+def class_id_for(labels: list[str], name: str = "cat") -> int:
+    """Class id the model emits for `name`, given its labelmap.
+
+    labelmap.txt from the TFLite samples has a leading '???' row for the
+    background class; the model's output indices don't count it, so every id
+    is off by one. Other copies of the same file ship without that row.
+
+    '???' also fills the gaps in COCO's numbering -- 11 rows in total -- so its
+    mere presence proves nothing. Only row 0 tells the two variants apart.
+    """
+    offset = 1 if labels and labels[0] == "???" else 0
+    if name not in labels:
+        raise ValueError(f"{name!r} is not in the labelmap")
+    return labels.index(name) - offset
+
+
 # --- Vision -----------------------------------------------------------------
 def capture_frame() -> np.ndarray | None:
     """Fetch one JPEG from the camera. Returns a BGR array or None on failure."""
@@ -88,17 +118,18 @@ def capture_frame() -> np.ndarray | None:
     return cv2.imdecode(arr, cv2.IMREAD_COLOR)
 
 
-def detect_cat(interpreter, frame: np.ndarray) -> bool:
+def detect_cat(interpreter, frame: np.ndarray, cat_class_id: int) -> bool:
     in_det = interpreter.get_input_details()
     out_det = interpreter.get_output_details()
-    shape = in_det[0]["shape"]
-    resized = cv2.resize(frame, (shape[1], shape[2]))
+    # shape is (batch, height, width, channels); cv2.resize wants (width, height)
+    _, height, width, _ = in_det[0]["shape"]
+    resized = cv2.resize(frame, (width, height))
     interpreter.set_tensor(in_det[0]["index"], np.expand_dims(resized, 0).astype(np.uint8))
     interpreter.invoke()
     classes = interpreter.get_tensor(out_det[1]["index"])[0]
     scores = interpreter.get_tensor(out_det[2]["index"])[0]
     return any(
-        s > DETECTION_THRESHOLD and int(c) == CAT_CLASS_ID
+        s > DETECTION_THRESHOLD and int(c) == cat_class_id
         for s, c in zip(scores, classes)
     )
 
@@ -129,11 +160,16 @@ def send_telegram_photo(path: Path, caption: str = "") -> None:
 
 # --- Main loop --------------------------------------------------------------
 def main() -> int:
-    SAVE_DIR.mkdir(parents=True, exist_ok=True)
-    with LABELS_PATH.open() as f:
-        _ = {i: line.strip() for i, line in enumerate(f.readlines())}
+    missing = [name for name in REQUIRED if not os.environ.get(name)]
+    if missing:
+        log.error("missing required settings: %s (see .env.example)", ", ".join(missing))
+        return 1
 
-    interpreter = tflite.Interpreter(model_path=str(MODEL_PATH))
+    SAVE_DIR.mkdir(parents=True, exist_ok=True)
+    cat_class_id = class_id_for(load_labels(LABELS_PATH))
+    log.info("cat is class %d according to %s", cat_class_id, LABELS_PATH.name)
+
+    interpreter = Interpreter(model_path=str(MODEL_PATH))
     interpreter.allocate_tensors()
     pwms = setup_gpio()
 
@@ -160,7 +196,7 @@ def main() -> int:
                 continue
 
             brightness = mean_brightness(frame)
-            found = detect_cat(interpreter, frame)
+            found = detect_cat(interpreter, frame, cat_class_id)
             now = time.time()
 
             if not light_on and ((found and is_night()) or brightness < BRIGHTNESS_THRESHOLD):

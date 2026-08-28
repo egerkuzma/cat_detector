@@ -6,7 +6,7 @@ Raspberry Pi script that watches an IP camera for a cat, lights up an LED strip 
 
 ## What it does
 
-A small loop runs on a Raspberry Pi: every second it grabs a JPEG from an IP camera over HTTP, feeds it to a quantised TensorFlow Lite COCO SSD MobileNet, and looks for class 17 (cat). If it sees one and it's after 22:00 local time, it turns on three PWM-driven LEDs for 60 seconds and posts the photo to a Telegram chat. The same LEDs also turn on whenever the scene is too dark, regardless of cats.
+A small loop runs on a Raspberry Pi: every second it grabs a JPEG from an IP camera over HTTP, feeds it to a quantised TensorFlow Lite COCO SSD MobileNet, and looks for the `cat` class. If it sees one and it's after 22:00 local time, it turns on three PWM-driven LEDs for 60 seconds and posts the photo to a Telegram chat. The same LEDs also turn on whenever the scene is too dark, regardless of cats.
 
 This is a hobby project for one specific kitchen camera, not a generic surveillance tool.
 
@@ -68,12 +68,23 @@ All settings live in environment variables (or a local `.env` file). See [.env.e
                        ▼
                   cv2.imdecode ──▶ TFLite (COCO SSD MobileNet, INT8)
                                        │
-                                       ├──▶ class 17 + score > 0.5 ──▶ Telegram POST
+                                       ├──▶ cat + score > 0.5 ──────▶ Telegram POST
                                        │
                                        └──▶ LED PWM (RPi.GPIO)
 ```
 
-The model is the standard quantised COCO SSD MobileNet v1 from Google's TFLite samples — COCO class 17 is `cat`. No retraining.
+The model is the standard quantised COCO SSD MobileNet v1 from Google's TFLite samples. The class id for `cat` is looked up in `LABELS_PATH` at startup rather than hard-coded: `labelmap.txt` has a leading `???` row for the background class that the model's output indices don't count, and not every copy of the file ships with it. No retraining.
+
+## Tests
+
+```bash
+pip install -r requirements-dev.txt
+pytest
+```
+
+`tests/test_class_id.py` downloads the model above (hash-pinned) and runs it on
+the photos in `docs/`. It needs the network and an interpreter; without them it
+fails rather than skipping.
 
 ## Limitations
 
